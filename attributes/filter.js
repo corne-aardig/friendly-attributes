@@ -1,10 +1,9 @@
 /**
  * Component / Filter / CMS filter + load more
  *
- * Vervangt Finsweet CMS Filter. Rendert de server-items direct, haalt de
- * overige gepagineerde items parallel op, indexeert alles één keer, en
- * filtert daarna volledig in memory. Per render één DOM-write via een
- * DocumentFragment.
+ * Rendert de server-items direct, haalt de overige gepagineerde items
+ * parallel op, indexeert alles één keer, en filtert daarna volledig in
+ * memory. Per render één DOM-write via een DocumentFragment.
  *
  * MARKUP
  *   [data-filter="wrapper"]        omvat formulier en lijst
@@ -12,7 +11,7 @@
  *     [data-filter-per-page="12"]  zichtbare items per batch (default 12)
  *   [data-filter="item"]           collection item
  *     data-<field>="..."           waarde per filterveld
- *   [data-filter-field="shift"]    filtergroep, bevat de inputs
+ *   [data-filter-field="shift"]    filtergroep, bevat de inputs (radio's of een select)
  *   [data-filter="load-more"]      op de wrap om de hele knop
  *   [data-filter="empty"]          optioneel, getoond bij nul matches
  *   [data-filter="count"]          optioneel, teller
@@ -59,7 +58,7 @@
  *   de pre-ready skeletons.
  *
  * @author Corné van den Bos | aardig
- * @version 7.4.0
+ * @version 7.5.0
  */
 (function () {
   'use strict';
@@ -534,13 +533,27 @@
     }
 
     /**
+     * Leest de actieve filterwaarde van één groep: een select wint van
+     * radio-inputs als een groep toch allebei zou bevatten.
+     *
+     * @param {HTMLElement} group
+     * @returns {string}
+     */
+    function readGroupValue(group) {
+      var select = group.querySelector('select');
+      if (select) return normalizeFilter(select.value);
+
+      var checked = group.querySelector('input:checked');
+      return checked ? normalizeFilter(checked.value) : '';
+    }
+
+    /**
      * Leest de actieve filterwaarden uit de inputs.
      */
     function readFilters() {
       groups.forEach(function (group) {
         var field = group.getAttribute(ATTR.field);
-        var checked = group.querySelector('input:checked');
-        filters[field] = checked ? normalizeFilter(checked.value) : '';
+        filters[field] = readGroupValue(group);
       });
     }
 
