@@ -11,11 +11,15 @@
  *     [data-filter-per-page="12"]  zichtbare items per batch (default 12)
  *   [data-filter="item"]           collection item
  *     data-<field>="..."           waarde per filterveld
- *   [data-filter-field="shift"]    filtergroep, bevat de inputs (radio's of een select)
+ *   [data-filter-field="shift"]    filtergroep: radio's, een select, of knoppen
+ *                                  met [data-filter-value] + aria-pressed.
+ *                                  Zelfde veldnaam mag vaker voorkomen (bijv.
+ *                                  desktop en mobiel apart); per veld wint de
+ *                                  eerste niet-lege waarde.
  *   [data-filter="load-more"]      op de wrap om de hele knop
  *   [data-filter="clear"]          optioneel, knop die alle velden wist
  *   [data-filter="empty"]          optioneel, getoond bij nul matches
- *   [data-filter="count"]          optioneel, teller
+ *   [data-filter="count"]          optioneel, teller (mag vaker voorkomen)
  *   [data-filter="anchor"]         optioneel, scrolldoel na een filterwijziging
  *
  * PER-PAGE PER BREAKPOINT (op de lijst, cascadeert naar de dichtstbijzijnde
@@ -45,7 +49,7 @@
  *
  * FORMAT TOKENS
  *   [data-filter-more-format]   {{remaining}} {{total}} {{shown}}
- *   [data-filter-count-format]  {{shown}} {{total}}
+ *   [data-filter-count-format]  {{shown}} {{total}}   zonder format: {{total}}
  *
  * STATE
  *   [data-filter-ready]     op de wrapper, na de eerste render
@@ -59,7 +63,7 @@
  *   de pre-ready skeletons.
  *
  * @author Corné van den Bos | aardig
- * @version 7.6.0
+ * @version 7.7.0
  */
 (function () {
   'use strict';
@@ -74,6 +78,7 @@
     clear: '[data-filter="clear"]',
     anchor: '[data-filter="anchor"]',
     group: '[data-filter-field]',
+    pressed: '[data-filter-value][aria-pressed="true"]',
     next: '.w-pagination-next',
     pageCount: '.w-page-count'
   };
@@ -91,6 +96,7 @@
     empty: 'data-filter-empty',
     perPage: 'data-filter-per-page',
     field: 'data-filter-field',
+    value: 'data-filter-value',
     scroll: 'data-filter-scroll',
     moreFormat: 'data-filter-more-format',
     countFormat: 'data-filter-count-format'
@@ -182,6 +188,24 @@
   function setHidden(el, hidden) {
     el.hidden = hidden;
     el.style.display = hidden ? 'none' : '';
+  }
+
+  /**
+   * @param {HTMLElement} el
+   */
+  function dispatchChange(el) {
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  /**
+   * Waarde van een input of knop: data-filter-value wint van value.
+   *
+   * @param {HTMLElement} el
+   * @returns {string}
+   */
+  function inputValue(el) {
+    var raw = el.getAttribute(ATTR.value);
+    return normalizeFilter(raw !== null ? raw : el.value);
   }
 
   /**
@@ -391,7 +415,7 @@
     if (!listEl) return;
 
     var groups = Array.prototype.slice.call(wrapper.querySelectorAll(SEL.group));
-    var countEl = wrapper.querySelector(SEL.count);
+    var countEls = Array.prototype.slice.call(wrapper.querySelectorAll(SEL.count));
     var moreBtn = wrapper.querySelector(SEL.more);
     var clearBtns = Array.prototype.slice.call(wrapper.querySelectorAll(SEL.clear));
     var anchorEl = wrapper.querySelector(SEL.anchor);
@@ -409,6 +433,7 @@
     var filters = {};
     var shown = perPage;
     var loading = false;
+    var clearing = false;
 
     // Wrapper begint schoon: state-attributen zijn output, geen input.
     wrapper.removeAttribute(ATTR.ready);
@@ -537,8 +562,9 @@
     }
 
     /**
-     * Leest de actieve filterwaarde van één groep: een select wint van
-     * radio-inputs als een groep toch allebei zou bevatten.
+     * Leest de actieve filterwaarde van één groep: een select wint van een
+     * ingedrukte knop ([data-filter-value] + aria-pressed), die weer wint
+     * van radio-inputs als een groep toch meerdere soorten zou bevatten.
      *
      * @param {HTMLElement} group
      * @returns {string}
@@ -547,17 +573,26 @@
       var select = group.querySelector('select');
       if (select) return normalizeFilter(select.value);
 
+      var pressed = group.querySelector(SEL.pressed);
+      if (pressed) return normalizeFilter(pressed.getAttribute(ATTR.value));
+
       var checked = group.querySelector('input:checked');
-      return checked ? normalizeFilter(checked.value) : '';
+      return checked ? inputValue(checked) : '';
     }
 
     /**
-     * Leest de actieve filterwaarden uit de inputs.
+     * Leest de actieve filterwaarden uit de groepen. Per veld wint de
+     * eerste niet-lege waarde, zodat dubbele groepen met dezelfde veldnaam
+     * (bijv. een aparte desktop- en mobiel-variant) elkaar niet overschrijven.
      */
     function readFilters() {
+      Object.keys(filters).forEach(function (field) {
+        filters[field] = '';
+      });
+
       groups.forEach(function (group) {
         var field = group.getAttribute(ATTR.field);
-        filters[field] = readGroupValue(group);
+        if (!filters[field]) filters[field] = readGroupValue(group);
       });
     }
 
@@ -681,12 +716,10 @@
      * @param {number} visible
      */
     function updateCount(total, visible) {
-      if (!countEl) return;
-
-      var template = countEl.getAttribute(ATTR.countFormat);
-      if (!template) return;
-
-      countEl.textContent = format(template, { total: total, shown: visible });
+      countEls.forEach(function (el) {
+        var template = el.getAttribute(ATTR.countFormat) || '{{total}}';
+        el.textContent = format(template, { total: total, shown: visible });
+      });
     }
 
     /**
@@ -714,8 +747,9 @@
     }
 
     /**
-     * Zet één groep terug naar de lege waarde: de optie/input met lege
-     * waarde ("alles") als die bestaat, anders geen selectie.
+     * Zet één groep terug naar de lege waarde: de optie/input/knop met lege
+     * waarde ("alles") als die bestaat, anders geen selectie. Dispatcht
+     * change-events zodat eigen UI-scripts kunnen meeluisteren.
      *
      * @param {HTMLElement} group
      */
@@ -723,53 +757,98 @@
       var select = group.querySelector('select');
 
       if (select) {
+        var index = 0;
+
         for (var i = 0; i < select.options.length; i++) {
           if (normalizeFilter(select.options[i].value) === '') {
-            select.selectedIndex = i;
-            return;
+            index = i;
+            break;
           }
         }
 
-        select.selectedIndex = 0;
+        if (select.selectedIndex !== index) {
+          select.selectedIndex = index;
+          dispatchChange(select);
+        }
+
         return;
+      }
+
+      // Knopgroep: klik de lege ("alles")-knop aan, zodat het eigen script
+      // van de groep ook zijn visuele state bijwerkt.
+      var pressed = group.querySelector(SEL.pressed);
+
+      if (pressed && normalizeFilter(pressed.getAttribute(ATTR.value)) !== '') {
+        var buttons = group.querySelectorAll('[' + ATTR.value + ']');
+
+        for (var j = 0; j < buttons.length; j++) {
+          var button = buttons[j];
+          if (button.matches('input, select')) continue;
+
+          if (normalizeFilter(button.getAttribute(ATTR.value)) === '') {
+            button.click();
+            break;
+          }
+        }
       }
 
       var inputs = group.querySelectorAll('input');
       var emptyInput = null;
 
       Array.prototype.forEach.call(inputs, function (input) {
-        input.checked = false;
-        syncWebflowInput(input);
+        if (!emptyInput && inputValue(input) === '') {
+          emptyInput = input;
+          return;
+        }
 
-        if (!emptyInput && normalizeFilter(input.value) === '') emptyInput = input;
+        if (input.checked) {
+          input.checked = false;
+          syncWebflowInput(input);
+          dispatchChange(input);
+        }
       });
 
-      if (emptyInput) {
+      if (emptyInput && !emptyInput.checked) {
         emptyInput.checked = true;
         syncWebflowInput(emptyInput);
+        dispatchChange(emptyInput);
       }
     }
 
     /**
-     * Alle velden wissen en opnieuw renderen.
+     * Alle velden wissen en opnieuw renderen. De clearing-vlag onderdrukt
+     * de change/click-listeners tijdens het wissen; daarna volgt één render.
      *
      * @param {Event} event
      */
     function onClear(event) {
       event.preventDefault();
+      clearing = true;
       groups.forEach(clearGroup);
+      clearing = false;
       onFilterChange();
     }
 
     /**
      * Volgende batch tonen. Nooit scrollen: de knop blijft onder je vinger.
+     * Omdat de render de hele lijst vervangt kan de scroll anchoring van de
+     * browser springen; daarom wordt de knop actief op zijn schermpositie
+     * teruggezet.
      *
      * @param {Event} event
      */
     function onLoadMore(event) {
       event.preventDefault();
+
+      var before = moreBtn ? moreBtn.getBoundingClientRect().top : 0;
+
       shown += perPage;
       render(getMatches());
+
+      if (moreBtn) {
+        var delta = moreBtn.getBoundingClientRect().top - before;
+        if (delta) window.scrollBy(0, delta);
+      }
     }
 
     // -------------------------------------------------------------------------
@@ -794,7 +873,21 @@
     });
 
     wrapper.addEventListener('change', function (event) {
+      if (clearing) return;
       if (event.target.closest(SEL.group)) onFilterChange();
+    });
+
+    // Knopgroepen ([data-filter-value] + aria-pressed) updaten hun state in
+    // hun eigen click-handler; die loopt vóór deze bubbelende listener, dus
+    // hier is de nieuwe waarde al leesbaar.
+    wrapper.addEventListener('click', function (event) {
+      if (clearing) return;
+
+      var btn = event.target.closest('[' + ATTR.value + ']');
+      if (!btn || btn.matches('input, select')) return;
+      if (!btn.closest(SEL.group)) return;
+
+      onFilterChange();
     });
 
     // Eerste render direct met wat de server al meegaf. Geen wachten.
