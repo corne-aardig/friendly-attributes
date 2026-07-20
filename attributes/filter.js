@@ -13,6 +13,7 @@
  *     data-<field>="..."           waarde per filterveld
  *   [data-filter-field="shift"]    filtergroep, bevat de inputs (radio's of een select)
  *   [data-filter="load-more"]      op de wrap om de hele knop
+ *   [data-filter="clear"]          optioneel, knop die alle velden wist
  *   [data-filter="empty"]          optioneel, getoond bij nul matches
  *   [data-filter="count"]          optioneel, teller
  *   [data-filter="anchor"]         optioneel, scrolldoel na een filterwijziging
@@ -58,7 +59,7 @@
  *   de pre-ready skeletons.
  *
  * @author Corné van den Bos | aardig
- * @version 7.5.0
+ * @version 7.6.0
  */
 (function () {
   'use strict';
@@ -70,6 +71,7 @@
     empty: '[data-filter="empty"]',
     count: '[data-filter="count"]',
     more: '[data-filter="load-more"]',
+    clear: '[data-filter="clear"]',
     anchor: '[data-filter="anchor"]',
     group: '[data-filter-field]',
     next: '.w-pagination-next',
@@ -79,7 +81,8 @@
   var CLASS = {
     starting: 'is-list-starting',
     skeleton: 'is-skeleton',
-    wfNext: 'w-pagination-next'
+    wfNext: 'w-pagination-next',
+    wfChecked: 'w--redirected-checked'
   };
 
   var ATTR = {
@@ -390,6 +393,7 @@
     var groups = Array.prototype.slice.call(wrapper.querySelectorAll(SEL.group));
     var countEl = wrapper.querySelector(SEL.count);
     var moreBtn = wrapper.querySelector(SEL.more);
+    var clearBtns = Array.prototype.slice.call(wrapper.querySelectorAll(SEL.clear));
     var anchorEl = wrapper.querySelector(SEL.anchor);
 
     var perPage = readPerPage(listEl);
@@ -696,6 +700,68 @@
     }
 
     /**
+     * Houdt Webflow's custom radio/checkbox-styling in sync met de echte
+     * input: Webflow spiegelt checked via een class op het sibling-element.
+     *
+     * @param {HTMLInputElement} input
+     */
+    function syncWebflowInput(input) {
+      var custom = input.parentElement ?
+        input.parentElement.querySelector('.w-radio-input, .w-checkbox-input') :
+        null;
+
+      if (custom) custom.classList.toggle(CLASS.wfChecked, input.checked);
+    }
+
+    /**
+     * Zet één groep terug naar de lege waarde: de optie/input met lege
+     * waarde ("alles") als die bestaat, anders geen selectie.
+     *
+     * @param {HTMLElement} group
+     */
+    function clearGroup(group) {
+      var select = group.querySelector('select');
+
+      if (select) {
+        for (var i = 0; i < select.options.length; i++) {
+          if (normalizeFilter(select.options[i].value) === '') {
+            select.selectedIndex = i;
+            return;
+          }
+        }
+
+        select.selectedIndex = 0;
+        return;
+      }
+
+      var inputs = group.querySelectorAll('input');
+      var emptyInput = null;
+
+      Array.prototype.forEach.call(inputs, function (input) {
+        input.checked = false;
+        syncWebflowInput(input);
+
+        if (!emptyInput && normalizeFilter(input.value) === '') emptyInput = input;
+      });
+
+      if (emptyInput) {
+        emptyInput.checked = true;
+        syncWebflowInput(emptyInput);
+      }
+    }
+
+    /**
+     * Alle velden wissen en opnieuw renderen.
+     *
+     * @param {Event} event
+     */
+    function onClear(event) {
+      event.preventDefault();
+      groups.forEach(clearGroup);
+      onFilterChange();
+    }
+
+    /**
      * Volgende batch tonen. Nooit scrollen: de knop blijft onder je vinger.
      *
      * @param {Event} event
@@ -722,6 +788,10 @@
       setHidden(moreBtn, true);
       moreBtn.addEventListener('click', onLoadMore);
     }
+
+    clearBtns.forEach(function (btn) {
+      btn.addEventListener('click', onClear);
+    });
 
     wrapper.addEventListener('change', function (event) {
       if (event.target.closest(SEL.group)) onFilterChange();
