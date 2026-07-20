@@ -15,6 +15,8 @@
  *                                  select). Zelfde veldnaam mag vaker voorkomen
  *                                  (bijv. desktop en mobiel apart); per veld
  *                                  wint de eerste niet-lege waarde.
+ *     [data-filter-value="..."]    optioneel op een input; wint van value
+ *                                  (bijv. leeg voor een "Alle"-optie)
  *   [data-filter="load-more"]      op de wrap om de hele knop (volgende batch)
  *   [data-filter="prev"]           optioneel, vorige batch (alleen bij paginate)
  *   [data-filter="clear"]          optioneel, knop die alle velden wist
@@ -70,7 +72,7 @@
  *   de pre-ready skeletons.
  *
  * @author Corné van den Bos | aardig
- * @version 7.8.0
+ * @version 7.9.0
  */
 (function () {
   'use strict';
@@ -103,6 +105,7 @@
     empty: 'data-filter-empty',
     perPage: 'data-filter-per-page',
     field: 'data-filter-field',
+    value: 'data-filter-value',
     scroll: 'data-filter-scroll',
     paging: 'data-filter-paging',
     moreFormat: 'data-filter-more-format',
@@ -284,6 +287,18 @@
    */
   function normalizeFilter(raw) {
     return (raw || '').trim().toLowerCase();
+  }
+
+  /**
+   * Waarde van een filter-input: een data-filter-value attribuut wint van
+   * de gewone value (handig voor een "Alle"-optie met lege waarde).
+   *
+   * @param {HTMLElement} el
+   * @returns {string}
+   */
+  function inputValue(el) {
+    var raw = el.getAttribute(ATTR.value);
+    return normalizeFilter(raw !== null ? raw : el.value);
   }
 
   /**
@@ -582,7 +597,7 @@
       if (select) return normalizeFilter(select.value);
 
       var checked = group.querySelector('input:checked');
-      return checked ? normalizeFilter(checked.value) : '';
+      return checked ? inputValue(checked) : '';
     }
 
     /**
@@ -793,7 +808,7 @@
       var emptyInput = null;
 
       Array.prototype.forEach.call(inputs, function (input) {
-        if (!emptyInput && normalizeFilter(input.value) === '') {
+        if (!emptyInput && inputValue(input) === '') {
           emptyInput = input;
           return;
         }
@@ -831,7 +846,9 @@
      *
      * load-more: batch toevoegen, nooit scrollen — en omdat de render de
      * hele lijst vervangt kan browser scroll anchoring springen, dus de
-     * knop wordt actief op zijn schermpositie teruggezet.
+     * bovenkant van de lijst wordt actief op zijn schermpositie gehouden.
+     * De bestaande items blijven zo staan en de nieuwe verschijnen eronder,
+     * op de plek waar de knop stond.
      * paginate: batch vervangen en terug naar de anchor.
      *
      * @param {Event} event
@@ -849,15 +866,13 @@
         return;
       }
 
-      var before = moreBtn ? moreBtn.getBoundingClientRect().top : 0;
+      var before = listEl.getBoundingClientRect().top;
 
       shown += perPage;
       render(getMatches());
 
-      if (moreBtn) {
-        var delta = moreBtn.getBoundingClientRect().top - before;
-        if (delta) window.scrollBy(0, delta);
-      }
+      var delta = listEl.getBoundingClientRect().top - before;
+      if (delta) window.scrollBy(0, delta);
     }
 
     /**
