@@ -11,12 +11,12 @@
  *     [data-filter-per-page="12"]  zichtbare items per batch (default 12)
  *   [data-filter="item"]           collection item
  *     data-<field>="..."           waarde per filterveld
- *   [data-filter-field="shift"]    filtergroep: radio's, een select, of knoppen
- *                                  met [data-filter-value] + aria-pressed.
- *                                  Zelfde veldnaam mag vaker voorkomen (bijv.
- *                                  desktop en mobiel apart); per veld wint de
- *                                  eerste niet-lege waarde.
- *   [data-filter="load-more"]      op de wrap om de hele knop
+ *   [data-filter-field="shift"]    filtergroep, bevat de inputs (radio's of een
+ *                                  select). Zelfde veldnaam mag vaker voorkomen
+ *                                  (bijv. desktop en mobiel apart); per veld
+ *                                  wint de eerste niet-lege waarde.
+ *   [data-filter="load-more"]      op de wrap om de hele knop (volgende batch)
+ *   [data-filter="prev"]           optioneel, vorige batch (alleen bij paginate)
  *   [data-filter="clear"]          optioneel, knop die alle velden wist
  *   [data-filter="empty"]          optioneel, getoond bij nul matches
  *   [data-filter="count"]          optioneel, teller (mag vaker voorkomen)
@@ -43,13 +43,20 @@
  *
  * CONFIG (op de wrapper)
  *   data-filter-scroll="if-above|always|never"   default: if-above
+ *   data-filter-paging="load-more|paginate"      default: load-more
  *
- *   De offset regel je in CSS met scroll-margin-top op de anchor,
- *   niet met een attribuut. Load more scrollt nooit.
+ *   load-more: elke klik voegt een batch toe; de knop blijft op zijn
+ *   schermpositie staan (scrollt nooit). paginate: elke klik vervangt de
+ *   batch door de volgende/vorige en scrollt naar de anchor, volgens
+ *   data-filter-scroll.
+ *
+ *   De scroll-offset regel je in CSS met scroll-margin-top op de anchor,
+ *   niet met een attribuut.
  *
  * FORMAT TOKENS
- *   [data-filter-more-format]   {{remaining}} {{total}} {{shown}}
- *   [data-filter-count-format]  {{shown}} {{total}}   zonder format: {{total}}
+ *   [data-filter-more-format]   {{remaining}} {{total}} {{shown}} {{page}} {{pages}}
+ *   [data-filter-count-format]  {{shown}} {{total}} {{page}} {{pages}}
+ *                               zonder format toont de teller {{total}}
  *
  * STATE
  *   [data-filter-ready]     op de wrapper, na de eerste render
@@ -63,7 +70,7 @@
  *   de pre-ready skeletons.
  *
  * @author Corné van den Bos | aardig
- * @version 7.7.0
+ * @version 7.8.0
  */
 (function () {
   'use strict';
@@ -75,10 +82,10 @@
     empty: '[data-filter="empty"]',
     count: '[data-filter="count"]',
     more: '[data-filter="load-more"]',
+    prev: '[data-filter="prev"]',
     clear: '[data-filter="clear"]',
     anchor: '[data-filter="anchor"]',
     group: '[data-filter-field]',
-    pressed: '[data-filter-value][aria-pressed="true"]',
     next: '.w-pagination-next',
     pageCount: '.w-page-count'
   };
@@ -96,8 +103,8 @@
     empty: 'data-filter-empty',
     perPage: 'data-filter-per-page',
     field: 'data-filter-field',
-    value: 'data-filter-value',
     scroll: 'data-filter-scroll',
+    paging: 'data-filter-paging',
     moreFormat: 'data-filter-more-format',
     countFormat: 'data-filter-count-format'
   };
@@ -112,6 +119,9 @@
 
   var SCROLL_MODES = ['if-above', 'always', 'never'];
   var SCROLL_DEFAULT = 'if-above';
+
+  var PAGING_MODES = ['load-more', 'paginate'];
+  var PAGING_DEFAULT = 'load-more';
 
   var MAX_PAGES = 25;
 
@@ -195,17 +205,6 @@
    */
   function dispatchChange(el) {
     el.dispatchEvent(new Event('change', { bubbles: true }));
-  }
-
-  /**
-   * Waarde van een input of knop: data-filter-value wint van value.
-   *
-   * @param {HTMLElement} el
-   * @returns {string}
-   */
-  function inputValue(el) {
-    var raw = el.getAttribute(ATTR.value);
-    return normalizeFilter(raw !== null ? raw : el.value);
   }
 
   /**
@@ -417,6 +416,7 @@
     var groups = Array.prototype.slice.call(wrapper.querySelectorAll(SEL.group));
     var countEls = Array.prototype.slice.call(wrapper.querySelectorAll(SEL.count));
     var moreBtn = wrapper.querySelector(SEL.more);
+    var prevBtn = wrapper.querySelector(SEL.prev);
     var clearBtns = Array.prototype.slice.call(wrapper.querySelectorAll(SEL.clear));
     var anchorEl = wrapper.querySelector(SEL.anchor);
 
@@ -428,10 +428,19 @@
 
     if (SCROLL_MODES.indexOf(scrollMode) === -1) scrollMode = SCROLL_DEFAULT;
 
+    var pagingMode = (wrapper.getAttribute(ATTR.paging) || PAGING_DEFAULT)
+      .trim()
+      .toLowerCase();
+
+    if (PAGING_MODES.indexOf(pagingMode) === -1) pagingMode = PAGING_DEFAULT;
+
+    var paginate = pagingMode === 'paginate';
+
     var configs = {};
     var index = [];
     var filters = {};
     var shown = perPage;
+    var offset = 0;
     var loading = false;
     var clearing = false;
 
@@ -562,9 +571,8 @@
     }
 
     /**
-     * Leest de actieve filterwaarde van één groep: een select wint van een
-     * ingedrukte knop ([data-filter-value] + aria-pressed), die weer wint
-     * van radio-inputs als een groep toch meerdere soorten zou bevatten.
+     * Leest de actieve filterwaarde van één groep: een select wint van
+     * radio-inputs als een groep toch allebei zou bevatten.
      *
      * @param {HTMLElement} group
      * @returns {string}
@@ -573,11 +581,8 @@
       var select = group.querySelector('select');
       if (select) return normalizeFilter(select.value);
 
-      var pressed = group.querySelector(SEL.pressed);
-      if (pressed) return normalizeFilter(pressed.getAttribute(ATTR.value));
-
       var checked = group.querySelector('input:checked');
-      return checked ? inputValue(checked) : '';
+      return checked ? normalizeFilter(checked.value) : '';
     }
 
     /**
@@ -654,7 +659,7 @@
      * @param {Object[]} results
      */
     function render(results) {
-      var visible = results.slice(0, shown);
+      var visible = results.slice(offset, offset + shown);
       var fragment = document.createDocumentFragment();
 
       visible.forEach(function (entry) {
@@ -690,9 +695,11 @@
      * @param {number} visible
      */
     function updateMore(total, visible) {
+      if (prevBtn) setHidden(prevBtn, !paginate || offset <= 0);
+
       if (!moreBtn) return;
 
-      var remaining = total - visible;
+      var remaining = total - offset - visible;
 
       // Tijdens het bijladen blijft de knop staan: er komt vrijwel zeker
       // meer aan. De remaining/total in het label kloppen dan nog niet,
@@ -707,7 +714,9 @@
       label.textContent = format(label.getAttribute(ATTR.moreFormat), {
         remaining: remaining,
         total: total,
-        shown: visible
+        shown: visible,
+        page: Math.floor(offset / perPage) + 1,
+        pages: Math.max(1, Math.ceil(total / perPage))
       });
     }
 
@@ -718,7 +727,12 @@
     function updateCount(total, visible) {
       countEls.forEach(function (el) {
         var template = el.getAttribute(ATTR.countFormat) || '{{total}}';
-        el.textContent = format(template, { total: total, shown: visible });
+        el.textContent = format(template, {
+          total: total,
+          shown: visible,
+          page: Math.floor(offset / perPage) + 1,
+          pages: Math.max(1, Math.ceil(total / perPage))
+        });
       });
     }
 
@@ -727,6 +741,7 @@
      */
     function onFilterChange() {
       readFilters();
+      offset = 0;
       shown = perPage;
       render(getMatches());
       scrollToAnchor();
@@ -747,7 +762,7 @@
     }
 
     /**
-     * Zet één groep terug naar de lege waarde: de optie/input/knop met lege
+     * Zet één groep terug naar de lege waarde: de optie/input met lege
      * waarde ("alles") als die bestaat, anders geen selectie. Dispatcht
      * change-events zodat eigen UI-scripts kunnen meeluisteren.
      *
@@ -774,29 +789,11 @@
         return;
       }
 
-      // Knopgroep: klik de lege ("alles")-knop aan, zodat het eigen script
-      // van de groep ook zijn visuele state bijwerkt.
-      var pressed = group.querySelector(SEL.pressed);
-
-      if (pressed && normalizeFilter(pressed.getAttribute(ATTR.value)) !== '') {
-        var buttons = group.querySelectorAll('[' + ATTR.value + ']');
-
-        for (var j = 0; j < buttons.length; j++) {
-          var button = buttons[j];
-          if (button.matches('input, select')) continue;
-
-          if (normalizeFilter(button.getAttribute(ATTR.value)) === '') {
-            button.click();
-            break;
-          }
-        }
-      }
-
       var inputs = group.querySelectorAll('input');
       var emptyInput = null;
 
       Array.prototype.forEach.call(inputs, function (input) {
-        if (!emptyInput && inputValue(input) === '') {
+        if (!emptyInput && normalizeFilter(input.value) === '') {
           emptyInput = input;
           return;
         }
@@ -830,15 +827,27 @@
     }
 
     /**
-     * Volgende batch tonen. Nooit scrollen: de knop blijft onder je vinger.
-     * Omdat de render de hele lijst vervangt kan de scroll anchoring van de
-     * browser springen; daarom wordt de knop actief op zijn schermpositie
-     * teruggezet.
+     * Volgende batch tonen.
+     *
+     * load-more: batch toevoegen, nooit scrollen — en omdat de render de
+     * hele lijst vervangt kan browser scroll anchoring springen, dus de
+     * knop wordt actief op zijn schermpositie teruggezet.
+     * paginate: batch vervangen en terug naar de anchor.
      *
      * @param {Event} event
      */
     function onLoadMore(event) {
       event.preventDefault();
+
+      if (paginate) {
+        var results = getMatches();
+        if (offset + perPage >= results.length) return;
+
+        offset += perPage;
+        render(results);
+        scrollToAnchor();
+        return;
+      }
 
       var before = moreBtn ? moreBtn.getBoundingClientRect().top : 0;
 
@@ -849,6 +858,20 @@
         var delta = moreBtn.getBoundingClientRect().top - before;
         if (delta) window.scrollBy(0, delta);
       }
+    }
+
+    /**
+     * Vorige batch tonen (alleen paginate).
+     *
+     * @param {Event} event
+     */
+    function onPrev(event) {
+      event.preventDefault();
+      if (!paginate || offset <= 0) return;
+
+      offset = Math.max(0, offset - perPage);
+      render(getMatches());
+      scrollToAnchor();
     }
 
     // -------------------------------------------------------------------------
@@ -868,6 +891,11 @@
       moreBtn.addEventListener('click', onLoadMore);
     }
 
+    if (prevBtn) {
+      setHidden(prevBtn, true);
+      prevBtn.addEventListener('click', onPrev);
+    }
+
     clearBtns.forEach(function (btn) {
       btn.addEventListener('click', onClear);
     });
@@ -875,19 +903,6 @@
     wrapper.addEventListener('change', function (event) {
       if (clearing) return;
       if (event.target.closest(SEL.group)) onFilterChange();
-    });
-
-    // Knopgroepen ([data-filter-value] + aria-pressed) updaten hun state in
-    // hun eigen click-handler; die loopt vóór deze bubbelende listener, dus
-    // hier is de nieuwe waarde al leesbaar.
-    wrapper.addEventListener('click', function (event) {
-      if (clearing) return;
-
-      var btn = event.target.closest('[' + ATTR.value + ']');
-      if (!btn || btn.matches('input, select')) return;
-      if (!btn.closest(SEL.group)) return;
-
-      onFilterChange();
     });
 
     // Eerste render direct met wat de server al meegaf. Geen wachten.
